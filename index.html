@@ -1,0 +1,301 @@
+
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>Peta Kepadatan Penduduk Kota Bandung</title>
+
+<link rel="stylesheet"
+href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<style>
+body {
+  margin: 0;
+  font-family: Arial, sans-serif;
+  background: #f5f5f5;
+}
+
+.header {
+  background: #164e63;
+  color: white;
+  padding: 16px;
+  text-align: center;
+}
+
+.header h2 {
+  margin: 0 0 8px;
+}
+
+.header p {
+  margin: 0;
+  font-size: 13px;
+}
+
+#map {
+  height: 78vh;
+  width: 100%;
+}
+
+.info {
+  padding: 12px;
+  background: white;
+  font-size: 13px;
+  text-align: center;
+}
+
+.legend {
+  background: white;
+  padding: 12px;
+  line-height: 23px;
+  border-radius: 6px;
+  box-shadow: 0 1px 5px #777;
+}
+
+.legend i {
+  width: 18px;
+  height: 18px;
+  float: left;
+  margin-right: 8px;
+  opacity: 0.85;
+}
+</style>
+</head>
+
+<body>
+
+<div class="header">
+  <h2>PETA PERSEBARAN KEPADATAN PENDUDUK</h2>
+  <p>KOTA BANDUNG, JAWA BARAT</p>
+</div>
+
+<div id="map"></div>
+
+<div class="info">
+  Sumber data: Open Data Kota Bandung |
+  Peta dasar: OpenStreetMap
+</div>
+
+<script>
+
+// 1. Membuat peta Kota Bandung
+var map = L.map('map').setView(
+  [-6.9175, 107.6191], 12
+);
+
+// 2. Menambahkan peta dasar
+L.tileLayer(
+  'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+  {
+    attribution: '&copy; OpenStreetMap'
+  }
+).addTo(map);
+
+// 3. Klasifikasi warna kepadatan
+function getColor(d) {
+  return d > 30000 ? '#800026' :
+         d > 25000 ? '#BD0026' :
+         d > 20000 ? '#E31A1C' :
+         d > 15000 ? '#FC4E2A' :
+         d > 10000 ? '#FD8D3C' :
+         d > 5000  ? '#FEB24C' :
+                     '#FFEDA0';
+}
+
+// 4. Normalisasi nama kecamatan
+function normalisasi(nama) {
+  return String(nama || '')
+    .toUpperCase()
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
+// 5. Mengambil data CSV dan GeoJSON
+Promise.all([
+
+  fetch('kepadatan.csv').then(response => {
+    if (!response.ok) {
+      throw new Error('File kepadatan.csv tidak ditemukan');
+    }
+    return response.text();
+  }),
+
+  fetch('batas_kecamatan.geojson').then(response => {
+    if (!response.ok) {
+      throw new Error('File batas_kecamatan.geojson tidak ditemukan');
+    }
+    return response.json();
+  })
+
+])
+
+.then(([csv, geojson]) => {
+
+  // 6. Membaca data kepadatan CSV
+  var rows = csv.trim().split(/\r?\n/);
+  var headers = rows[0].split(',').map(x => x.trim());
+
+  var dataPenduduk = {};
+
+  rows.slice(1).forEach(row => {
+
+    var values = row.split(',');
+    var item = {};
+
+    headers.forEach((header, index) => {
+      item[header] = values[index]?.trim();
+    });
+
+    var nama = normalisasi(item.nama_kecamatan);
+
+    var angka = Number(
+      String(item.kepadatan_penduduk)
+        .replace(/\./g, '')
+        .replace(',', '.')
+    );
+
+    if (nama && Number.isFinite(angka)) {
+      dataPenduduk[nama] = angka;
+    }
+
+  });
+
+  // 7. Menampilkan batas kecamatan
+  var wilayah = L.geoJSON(geojson, {
+
+    style: function(feature) {
+
+      var p = feature.properties;
+
+      var nama = normalisasi(
+        p.nama_kecamatan ||
+        p.NAMA_KECAMATAN ||
+        p.bps_nama_kecamatan ||
+        p.KECAMATAN
+      );
+
+      var density = dataPenduduk[nama];
+
+      return {
+        fillColor: density != null
+          ? getColor(density)
+          : '#bdbdbd',
+
+        weight: 1.5,
+        color: '#333333',
+        fillOpacity: 0.75
+      };
+    },
+
+    onEachFeature: function(feature, layer) {
+
+      var p = feature.properties;
+
+      var nama = normalisasi(
+        p.nama_kecamatan ||
+        p.NAMA_KECAMATAN ||
+        p.bps_nama_kecamatan ||
+        p.KECAMATAN
+      );
+
+      var density = dataPenduduk[nama];
+
+      var informasi =
+        '<b>Kecamatan ' + nama + '</b><br>';
+
+      if (density != null) {
+
+        informasi +=
+          'Kepadatan penduduk: ' +
+          density.toLocaleString('id-ID') +
+          ' jiwa/km²';
+
+      } else {
+
+        informasi += 'Data kepadatan belum tersedia';
+
+      }
+
+      layer.bindPopup(informasi);
+      layer.bindTooltip(nama);
+
+      layer.on({
+
+        mouseover: function(e) {
+          e.target.setStyle({
+            weight: 3,
+            color: '#000',
+            fillOpacity: 0.95
+          });
+        },
+
+        mouseout: function(e) {
+          wilayah.resetStyle(e.target);
+        }
+
+      });
+
+    }
+
+  }).addTo(map);
+
+  // 8. Mengatur seluruh wilayah agar terlihat
+  map.fitBounds(wilayah.getBounds());
+
+  // 9. Membuat legenda
+  var legend = L.control({
+    position: 'bottomright'
+  });
+
+  legend.onAdd = function() {
+
+    var div = L.DomUtil.create('div', 'legend');
+
+    var grades = [
+      0, 5000, 10000, 15000,
+      20000, 25000, 30000
+    ];
+
+    div.innerHTML =
+      '<b>Kepadatan Penduduk</b><br>';
+
+    for (var i = 0; i < grades.length; i++) {
+
+      div.innerHTML +=
+        '<i style="background:' +
+        getColor(grades[i] + 1) +
+        '"></i>' +
+
+        grades[i].toLocaleString('id-ID') +
+
+        (grades[i + 1]
+          ? ' – ' + grades[i + 1].toLocaleString('id-ID')
+          : ' ke atas') +
+
+        '<br>';
+
+    }
+
+    return div;
+  };
+
+  legend.addTo(map);
+
+})
+
+.catch(error => {
+
+  console.error(error);
+
+  document.querySelector('.info').innerHTML =
+    'Gagal memuat data: ' + error.message;
+
+});
+
+</script>
+
+</body>
+</html>
